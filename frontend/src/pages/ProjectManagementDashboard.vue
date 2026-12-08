@@ -86,6 +86,77 @@ const monthlyTrend = ref([]);
 const projectHealth = ref([]);
 const teamWorkload = ref([]);
 
+const widgetDefinitions = [
+  { key: "kpis", label: "KPI cards" },
+  { key: "monthly-trend", label: "Monthly Trend" },
+  { key: "budget", label: "Budget vs Actual" },
+  { key: "project-status", label: "Project Status" },
+  { key: "task-status", label: "Task Status" },
+  { key: "cost-breakdown", label: "Cost Breakdown" },
+  { key: "priority", label: "Task Priority" },
+  { key: "project-health", label: "Project Health" },
+  { key: "team-workload", label: "Team Workload" },
+  { key: "project-table", label: "Projects" },
+  { key: "accounting-entries", label: "Accounting Entries" },
+  { key: "timesheets", label: "Timesheets" },
+  { key: "deadlines", label: "Project Deadlines" },
+  { key: "task-overview", label: "Task Overview" },
+];
+
+const WIDGET_STORAGE_KEY = "qg-project-dashboard-widgets";
+
+const availableWidgets = computed(() =>
+  widgetDefinitions.filter((widget) => {
+    if (widget.key === "budget" || widget.key === "cost-breakdown") {
+      return showFinance.value;
+    }
+
+    if (widget.key === "team-workload") {
+      return Boolean(access.value.can_view_team);
+    }
+
+    if (widget.key === "accounting-entries") {
+      return Boolean(access.value.can_view_accounting);
+    }
+
+    return true;
+  })
+);
+
+function loadWidgetVisibility() {
+  const defaults = Object.fromEntries(
+    widgetDefinitions.map((widget) => [widget.key, true])
+  );
+
+  try {
+    const stored = JSON.parse(
+      localStorage.getItem(WIDGET_STORAGE_KEY) || "{}"
+    );
+    return { ...defaults, ...stored };
+  } catch {
+    return defaults;
+  }
+}
+
+const visibleWidgets = ref(loadWidgetVisibility());
+
+function isWidgetVisible(key) {
+  return visibleWidgets.value[key] !== false;
+}
+
+function handleWidgetChange(next) {
+  visibleWidgets.value = { ...next };
+
+  try {
+    localStorage.setItem(
+      WIDGET_STORAGE_KEY,
+      JSON.stringify(visibleWidgets.value)
+    );
+  } catch {
+    // Ignore storage failures (private mode, quota, etc.).
+  }
+}
+
 const statusColors = [
   "#493b91",
   "#c43f9d",
@@ -102,6 +173,7 @@ const kpiCards = [
     title: "Total Projects",
     icon: FolderKanban,
     tone: "purple",
+    trendKey: "projects_created",
     getValue: (m) => formatNumber(m.total_projects),
     getSubtitle: (m) =>
       `${formatNumber(m.open_projects)} active · ${formatNumber(
@@ -113,6 +185,7 @@ const kpiCards = [
     title: "Active Projects",
     icon: Activity,
     tone: "green",
+    trendKey: "active_projects",
     getValue: (m) => formatNumber(m.open_projects),
     getSubtitle: (m) => `${formatNumber(m.open_tasks)} open tasks`,
     route: () => openList("Project", { status: "Open" }),
@@ -121,6 +194,7 @@ const kpiCards = [
     title: "Total Tasks",
     icon: ClipboardList,
     tone: "blue",
+    trendKey: "tasks_created",
     getValue: (m) => formatNumber(m.total_tasks),
     getSubtitle: (m) =>
       `${formatNumber(m.completed_tasks)} completed · ${formatNumber(
@@ -132,6 +206,7 @@ const kpiCards = [
     title: "Overdue Tasks",
     icon: CircleAlert,
     tone: "red",
+    trendKey: "overdue_tasks",
     getValue: (m) => formatNumber(m.overdue_tasks),
     getSubtitle: () => "Past their due date",
     route: () =>
@@ -145,6 +220,10 @@ const kpiCards = [
 const visibleKpiCards = computed(() =>
   kpiCards.filter((card) => !card.finance || showFinance.value)
 );
+
+function kpiTrend(key) {
+  return monthlyTrend.value.map((item) => toNumber(item[key]));
+}
 
 const projectStatusChart = {
   title: "Project Status",
@@ -387,9 +466,12 @@ onMounted(loadDashboard);
       :loading="loading"
       :last-updated="lastUpdated"
       :can-create="access.can_create_project"
+      :widgets="availableWidgets"
+      :visible-widgets="visibleWidgets"
       @date-change="handleDateChange"
       @refresh="loadDashboard"
       @new-project="createProject"
+      @widget-change="handleWidgetChange"
     />
 
     <div v-if="errorMessage" class="error-banner">
@@ -398,7 +480,7 @@ onMounted(loadDashboard);
     </div>
 
     <!-- KPI cards -->
-    <section class="dashboard-grid dashboard-grid--kpis">
+    <section v-if="isWidgetVisible('kpis')" class="dashboard-grid dashboard-grid--kpis">
       <MetricCard
         v-for="card in visibleKpiCards"
         :key="card.title"
@@ -407,6 +489,7 @@ onMounted(loadDashboard);
         :tone="card.tone"
         :value="card.getValue(metrics)"
         :subtitle="card.getSubtitle(metrics)"
+        :trend="kpiTrend(card.trendKey)"
         :loading="loading"
         :clickable="Boolean(card.route)"
         @select="card.route && card.route()"
@@ -414,8 +497,19 @@ onMounted(loadDashboard);
     </section>
 
     <!-- Charts -->
-    <section class="dashboard-grid dashboard-grid--charts">
+    <section
+      v-if="
+        isWidgetVisible('monthly-trend') ||
+        isWidgetVisible('project-status') ||
+        isWidgetVisible('task-status') ||
+        isWidgetVisible('priority') ||
+        (showFinance &&
+          (isWidgetVisible('budget') || isWidgetVisible('cost-breakdown')))
+      "
+      class="dashboard-grid dashboard-grid--charts"
+    >
       <DashboardChart
+        v-if="isWidgetVisible('monthly-trend')"
         class="chart-span-full"
         :title="monthlyTrendChart.title"
         :subtitle="monthlyTrendChart.subtitle"
@@ -436,7 +530,7 @@ onMounted(loadDashboard);
       />
 
       <DashboardChart
-        v-if="showFinance"
+        v-if="showFinance && isWidgetVisible('budget')"
         class="chart-span-2"
         :title="budgetChart.title"
         :subtitle="budgetChart.subtitle"
@@ -456,6 +550,7 @@ onMounted(loadDashboard);
       />
 
       <DashboardChart
+        v-if="isWidgetVisible('project-status')"
         :title="projectStatusChart.title"
         :subtitle="projectStatusChart.subtitle"
         :type="projectStatusChart.type"
@@ -471,6 +566,7 @@ onMounted(loadDashboard);
       />
 
       <DashboardChart
+        v-if="isWidgetVisible('task-status')"
         :title="taskStatusChart.title"
         :subtitle="taskStatusChart.subtitle"
         :type="taskStatusChart.type"
@@ -486,7 +582,7 @@ onMounted(loadDashboard);
       />
 
       <DashboardChart
-        v-if="showFinance"
+        v-if="showFinance && isWidgetVisible('cost-breakdown')"
         :title="costBreakdownChart.title"
         :subtitle="costBreakdownChart.subtitle"
         :type="costBreakdownChart.type"
@@ -503,6 +599,7 @@ onMounted(loadDashboard);
       />
 
       <DashboardChart
+        v-if="isWidgetVisible('priority')"
         :title="priorityChart.title"
         :subtitle="priorityChart.subtitle"
         :type="priorityChart.type"
@@ -520,10 +617,17 @@ onMounted(loadDashboard);
 
     <!-- Project health and team workload -->
     <section
+      v-if="
+        isWidgetVisible('project-health') || isWidgetVisible('team-workload')
+      "
       class="dashboard-grid dashboard-grid--tables"
-      :class="{ 'dashboard-grid--single': !access.can_view_team }"
+      :class="{
+        'dashboard-grid--single':
+          !access.can_view_team || !isWidgetVisible('team-workload'),
+      }"
     >
       <ProjectHealth
+        v-if="isWidgetVisible('project-health')"
         :projects="projectHealth"
         :loading="loading"
         :currency="currency"
@@ -533,7 +637,7 @@ onMounted(loadDashboard);
       />
 
       <TeamWorkload
-        v-if="access.can_view_team"
+        v-if="access.can_view_team && isWidgetVisible('team-workload')"
         :members="teamWorkload"
         :loading="loading"
         @open-tasks="openTeamMemberTasks"
@@ -542,10 +646,18 @@ onMounted(loadDashboard);
 
     <!-- Projects and accounting -->
     <section
+      v-if="
+        isWidgetVisible('project-table') || isWidgetVisible('accounting-entries')
+      "
       class="dashboard-grid dashboard-grid--tables"
-      :class="{ 'dashboard-grid--single': !access.can_view_accounting }"
+      :class="{
+        'dashboard-grid--single':
+          !access.can_view_accounting ||
+          !isWidgetVisible('accounting-entries'),
+      }"
     >
       <ProjectTable
+        v-if="isWidgetVisible('project-table')"
         :projects="projects"
         :loading="loading"
         :currency="currency"
@@ -555,7 +667,7 @@ onMounted(loadDashboard);
       />
 
       <AccountingEntries
-        v-if="access.can_view_accounting"
+        v-if="access.can_view_accounting && isWidgetVisible('accounting-entries')"
         :entries="accountingEntries"
         :loading="loading"
         :currency="currency"
@@ -565,8 +677,12 @@ onMounted(loadDashboard);
     </section>
 
     <!-- Timesheets and deadlines -->
-    <section class="dashboard-grid dashboard-grid--tables">
+    <section
+      v-if="isWidgetVisible('timesheets') || isWidgetVisible('deadlines')"
+      class="dashboard-grid dashboard-grid--tables"
+    >
       <TimesheetOverview
+        v-if="isWidgetVisible('timesheets')"
         :projects="timesheetSummary"
         :loading="loading"
         :currency="currency"
@@ -575,6 +691,7 @@ onMounted(loadDashboard);
       />
 
       <ProjectDeadlines
+        v-if="isWidgetVisible('deadlines')"
         :records="deadlines"
         :loading="loading"
         @open-record="openDeadlineRecord"
@@ -582,7 +699,7 @@ onMounted(loadDashboard);
     </section>
 
     <!-- Task overview -->
-    <section class="dashboard-section">
+    <section v-if="isWidgetVisible('task-overview')" class="dashboard-section">
       <TaskOverview
         :tasks="tasks"
         :loading="loading"

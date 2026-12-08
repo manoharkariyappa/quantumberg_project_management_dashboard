@@ -1,6 +1,7 @@
 import json
 
 import frappe
+from frappe import _
 from frappe.utils import (
 	add_days,
 	add_months,
@@ -735,6 +736,8 @@ def _get_monthly_trend(start_date, end_date):
 	tasks_created = {}
 	tasks_completed = {}
 	projects_created = {}
+	active_projects = {}
+	overdue_tasks = {}
 	timesheets = {}
 
 	if _has_doctype("Task"):
@@ -757,6 +760,18 @@ def _get_monthly_trend(start_date, end_date):
 			""",
 			params,
 		)
+		overdue_tasks = _month_rows(
+			f"""
+			SELECT DATE_FORMAT(creation, '%%Y-%%m') AS ym, COUNT(*) AS total
+			FROM `tabTask`
+			WHERE docstatus < 2 AND creation BETWEEN %(start)s AND %(end)s
+				AND status NOT IN ('Completed', 'Cancelled')
+				AND exp_end_date IS NOT NULL AND exp_end_date < CURDATE()
+				{task_scope_sql}
+			GROUP BY ym
+			""",
+			params,
+		)
 
 	if _has_doctype("Project"):
 		projects_created = _month_rows(
@@ -764,6 +779,16 @@ def _get_monthly_trend(start_date, end_date):
 			SELECT DATE_FORMAT(creation, '%%Y-%%m') AS ym, COUNT(*) AS total
 			FROM `tabProject`
 			WHERE docstatus < 2 AND creation BETWEEN %(start)s AND %(end)s {project_scope_sql}
+			GROUP BY ym
+			""",
+			params,
+		)
+		active_projects = _month_rows(
+			f"""
+			SELECT DATE_FORMAT(creation, '%%Y-%%m') AS ym, COUNT(*) AS total
+			FROM `tabProject`
+			WHERE docstatus < 2 AND creation BETWEEN %(start)s AND %(end)s
+				AND status = 'Open' {project_scope_sql}
 			GROUP BY ym
 			""",
 			params,
@@ -794,8 +819,10 @@ def _get_monthly_trend(start_date, end_date):
 				"label": month.strftime("%b %y"),
 				"month": key,
 				"projects_created": projects_created.get(key).total if projects_created.get(key) else 0,
+				"active_projects": active_projects.get(key).total if active_projects.get(key) else 0,
 				"tasks_created": tasks_created.get(key).total if tasks_created.get(key) else 0,
 				"tasks_completed": tasks_completed.get(key).total if tasks_completed.get(key) else 0,
+				"overdue_tasks": overdue_tasks.get(key).total if overdue_tasks.get(key) else 0,
 				"hours": flt(ts.hours, 2) if ts else 0,
 				"cost": flt(ts.cost) if ts else 0,
 				"billing": flt(ts.billing) if ts else 0,
@@ -1102,3 +1129,32 @@ def get_dashboard_data(from_date=None, to_date=None):
 	)
 
 	return data
+
+
+@frappe.whitelist()
+def set_default_company(company: str) -> str:
+	"""Set the logged-in user's default Company."""
+	if not company or not frappe.db.exists("Company", company):
+		frappe.throw(_("Company {0} does not exist.").format(company))
+
+	if not frappe.has_permission("Company", "read", doc=company):
+		frappe.throw(_("You do not have permission to use this Company."), frappe.PermissionError)
+
+	frappe.defaults.set_user_default("Company", company)
+	return company
+
+
+@frappe.whitelist()
+def set_user_language(language: str) -> str:
+	"""Set the language of the logged-in user."""
+	if not language or not frappe.db.exists("Language", language):
+		frappe.throw(_("Language {0} is not available.").format(language))
+
+	if not frappe.db.get_value("Language", language, "enabled"):
+		frappe.throw(_("Language {0} is disabled.").format(language))
+
+	frappe.db.set_value(
+		"User", frappe.session.user, "language", language, update_modified=False
+	)
+	frappe.clear_cache(user=frappe.session.user)
+	return language

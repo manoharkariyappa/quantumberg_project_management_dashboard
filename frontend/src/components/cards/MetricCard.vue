@@ -1,4 +1,6 @@
 <script setup>
+import Sparkline from "./Sparkline.vue";
+
 const emit = defineEmits(["select"]);
 
 defineProps({
@@ -29,6 +31,10 @@ defineProps({
   clickable: {
     type: Boolean,
     default: false,
+  },
+  trend: {
+    type: Array,
+    default: () => [],
   },
 });
 
@@ -71,6 +77,13 @@ function onKeydown(event) {
       </div>
     </div>
 
+    <Sparkline
+      v-if="!loading && trend && trend.length > 1"
+      class="kpi-trend"
+      :values="trend"
+      :tone="tone"
+    />
+
     <div class="kpi-bottom-border"></div>
   </article>
 </template>
@@ -107,6 +120,11 @@ function onKeydown(event) {
 .kpi-card--clickable:focus-visible {
   outline: 2px solid #6040c5;
   outline-offset: 2px;
+}
+
+.kpi-trend {
+  height: 26px;
+  margin: 6px 0 0;
 }
 
 .kpi-card-main {

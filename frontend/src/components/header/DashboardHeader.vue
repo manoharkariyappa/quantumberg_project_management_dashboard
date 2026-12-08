@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-vue-next";
+import WidgetPicker from "./WidgetPicker.vue";
 
 const props = defineProps({
   fromDate: { type: String, default: "" },
@@ -13,9 +14,16 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   lastUpdated: { type: String, default: "" },
   canCreate: { type: Boolean, default: true },
+  widgets: { type: Array, default: () => [] },
+  visibleWidgets: { type: Object, default: () => ({}) },
 });
 
-const emit = defineEmits(["date-change", "refresh", "new-project"]);
+const emit = defineEmits([
+  "date-change",
+  "refresh",
+  "new-project",
+  "widget-change",
+]);
 
 const today = new Date().toISOString().slice(0, 10);
 
@@ -137,6 +145,12 @@ const activePreset = computed(() => {
         />
       </label>
 
+      <WidgetPicker
+        :widgets="widgets"
+        :visible="visibleWidgets"
+        @change="emit('widget-change', $event)"
+      />
+
       <button
         type="button"
         class="dashboard-button dashboard-button--secondary"
@@ -161,15 +175,16 @@ const activePreset = computed(() => {
 </template>
 
 <style scoped>
-.dashboard-header {
+.dashboard-header.qb-card {
   position: relative;
+  z-index: 30;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 12px 16px;
-  overflow: hidden;
+  overflow: visible;
   background:
     radial-gradient(900px 220px at 100% -40%, rgb(196 63 157 / 14%), transparent 60%),
     radial-gradient(720px 220px at 0% -60%, rgb(73 59 145 / 16%), transparent 62%),
